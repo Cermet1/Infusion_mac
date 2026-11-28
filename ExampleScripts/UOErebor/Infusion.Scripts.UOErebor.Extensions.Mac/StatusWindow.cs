@@ -116,6 +116,28 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
                 body = "ok";
                 type = "text/plain";
             }
+            else if (path == "/add")
+            {
+                Statuses.AddMember();
+                body = "ok";
+                type = "text/plain";
+            }
+            else if (path == "/remove")
+            {
+                if (uint.TryParse(ctx.Request.QueryString["id"], out var removeId))
+                    Statuses.RemoveMember((ObjectId)removeId);
+                body = "ok";
+                type = "text/plain";
+            }
+            else if (path == "/button")
+            {
+                // only commands offered by scripts (ScriptStatus "button:<command>") can be run
+                var command = ctx.Request.QueryString["cmd"];
+                if (!string.IsNullOrEmpty(command) && ScriptStatus.Buttons().Any(b => b.Key == command))
+                    ScriptStatus.RunCommand(command);
+                body = "ok";
+                type = "text/plain";
+            }
             else
             {
                 body = Page;
@@ -146,6 +168,9 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
                         armor = (int)m.Armor,
                         weight = (int)m.Weight, maxWeight = (int)m.Strength * 4,
                         poisoned = m.IsPoisoned, dead = m.IsDead, hidden = m.IsHidden,
+                        header = ScriptStatus.Value("_header"),
+                        xp = ScriptStatus.Experience(out var xpCur, out var xpNext, out var xpLevel) ? new { cur = xpCur, next = xpNext, level = xpLevel } : null,
+                        gold = ScriptStatus.GoldInBackpack(), goldFrom = ScriptStatus.GoldThreshold,
                     };
             }
             catch { }
@@ -173,8 +198,10 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
 
             var lines = ScriptStatus.Current().Select(p => new { text = p.Text, remaining = p.Remaining, s = p.Seconds }).ToArray();
             var warnings = ScriptStatus.Warnings();
+            var equipment = ScriptStatus.Equipment().Select(p => new { n = p.Key, v = p.Value }).ToArray();
+            var buttons = ScriptStatus.Buttons().Select(p => new { cmd = p.Key, label = p.Value }).ToArray();
 
-            return JsonSerializer.Serialize(new { me, lines, warnings, groups });
+            return JsonSerializer.Serialize(new { me, lines, warnings, equipment, buttons, groups });
         }
 
         private const string Page = @"<!doctype html>
@@ -189,7 +216,13 @@ h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)
 .bar{position:relative;height:14px;background:#2b2f39;border-radius:3px;margin:3px 0;overflow:hidden}
 .bar>i{position:absolute;inset:0 auto 0 0;background:var(--hp)}
 .bar>span{position:absolute;inset:0;text-align:center;font-size:11px;line-height:14px;color:#fff;text-shadow:0 1px 1px #000}
-.mana>i{background:var(--mana)}.stam>i{background:var(--stam)}
+.mana>i{background:var(--mana)}.xp>i{background:#9b6cd8}.stam>i{background:var(--stam)}
+.eq{display:grid;grid-template-columns:1fr 1fr;gap:1px 12px}.eq div{display:flex;justify-content:space-between}.eq b{color:#5fc77a;font-weight:600}
+h2{display:flex;justify-content:space-between;align-items:center}
+.add,.btn{background:#2b5a37;color:#fff;border:0;border-radius:4px;font-size:11px;padding:2px 8px;cursor:pointer;text-transform:none;letter-spacing:0}
+.add:hover,.btn:hover{background:#3a7a4a}.btns{display:flex;flex-wrap:wrap;gap:4px}
+.hdr{color:#e8c33a;font-weight:400;font-size:11px}
+.x{color:var(--dim);cursor:pointer;padding:0 4px;margin-left:6px;border-radius:3px}.x:hover{color:#fff;background:#a33}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 8px;margin-top:4px;color:var(--dim)}
 .grid b{color:var(--text);font-weight:600}
 .m{padding:3px 2px;border-top:1px solid var(--line);cursor:pointer}.m:first-of-type{border-top:0}
@@ -211,21 +244,29 @@ function render(d){
  document.body.classList.toggle('fail',!!(d.warnings&&d.warnings.length));
  if(d.warnings&&d.warnings.length){h+=`<div class=""box"">`;for(const w of d.warnings)h+=`<div class=""warn"">! ${esc(w)}</div>`;h+=`<div class=""empty"">try ,reload and check the log</div></div>`;}
  if(d.me){const m=d.me;
-  h+=`<div class=""box me ${m.poisoned?'poison':''}""><div class=""name""><span>${esc(m.name||'')}</span><span class=""tag"">${m.dead?'dead':m.hidden?'hidden':''}</span></div>`+
+  h+=`<div class=""box me ${m.poisoned?'poison':''}""><div class=""name""><span>${esc(m.name||'')} <span class=""hdr"">${esc(m.header||'')}</span></span><span class=""tag"">${m.dead?'dead':m.hidden?'hidden':''}</span></div>`+
    bar('hpb',m.hp,m.maxHp)+bar('mana',m.mana,m.maxMana)+bar('stam',m.stam,m.maxStam)+
+   (m.xp?`<div class=""bar xp""><i style=""width:${pct(m.xp.cur,m.xp.next)}%""></i><span>${(m.xp.next-m.xp.cur)<10000?(m.xp.next-m.xp.cur).toLocaleString()+' XP left':Math.floor(m.xp.cur*100/m.xp.next)+' %'}</span></div>`:'')+
    `<div class=""grid""><span>Str <b>${m.str}</b></span><span>Dex <b>${m.dex}</b></span><span>Int <b>${m.int}</b></span>`+
-   `<span>Armor <b>${m.armor}</b></span><span style=""grid-column:span 2"">Weight <b>${m.weight} / ${m.maxWeight}</b></span></div></div>`;}
+   `<span>Armor <b>${m.armor}</b></span><span style=""grid-column:span 2"">Weight <b>${m.weight} / ${m.maxWeight}</b></span>`+
+   (m.gold>m.goldFrom?`<span style=""grid-column:span 3"">Gold <b>${m.gold.toLocaleString()}</b></span>`:'')+`</div></div>`;}
+ if(d.equipment&&d.equipment.length){h+=`<div class=""box""><h2>Equipment</h2><div class=""eq"">`;for(const v of d.equipment)h+=`<div><span>${esc(v.n)}</span><b>${esc(v.v)}</b></div>`;h+=`</div></div>`;}
+ if(d.buttons&&d.buttons.length){h+=`<div class=""box btns"">`;for(const b of d.buttons)h+=`<button class=""btn"" data-cmd=""${esc(b.cmd)}"">${esc(b.label)}</button>`;h+=`</div>`;}
  if(d.lines&&d.lines.length){h+=`<div class=""box""><h2>Active</h2>`;for(const s of d.lines)h+=`<div class=""st""><span>${esc(s.text)}</span><b class=""${s.s>=0&&s.s<=10?'soon':''}"">${esc(s.remaining||'on')}</b></div>`;h+=`</div>`;}
- if(!d.groups.length) h+=`<div class=""box""><h2>Party</h2><div class=""empty"">Empty - add members with ,party-add</div></div>`;
+ if(!d.groups.length) h+=`<div class=""box""><h2><span>Party</span><button class=""add"">+ add</button></h2><div class=""empty"">Empty - add members with the button or ,party-add</div></div>`;
  for(const g of d.groups){
-  h+=`<div class=""box""><h2>${esc(g.title)}</h2>`;
+  h+=`<div class=""box""><h2><span>${esc(g.title)}</span><button class=""add"">+ add</button></h2>`;
   for(const b of g.bars){
    const st=b.dead?'dead':b.away?'out of sight':b.poisoned?'poisoned':'';
    h+=`<div class=""m ${b.away?'away':''} ${b.dead?'dead':''} ${b.poisoned?'poison':''}"" data-id=""${b.id}"" title=""Click = target"">`+
-    `<div class=""name""><span>${esc(b.name)}</span><span class=""tag"">${st}</span></div>`+bar('',b.hp,b.maxHp)+`</div>`;}
+    `<div class=""name""><span>${esc(b.name)}</span><span><span class=""tag"">${st}</span><span class=""x"" data-x=""${b.id}"" title=""Remove from party"">&#x2715;</span></span></div>`+bar('',b.hp,b.maxHp)+`</div>`;}
   h+=`</div>`;}
  document.getElementById('app').innerHTML=h;}
-document.addEventListener('click',e=>{const m=e.target.closest('.m');if(m)fetch('/target?id='+m.dataset.id,{method:'POST'});});
+document.addEventListener('click',e=>{
+ const x=e.target.closest('.x');if(x){fetch('/remove?id='+x.dataset.x,{method:'POST'});return;}
+ if(e.target.closest('.add')){fetch('/add',{method:'POST'});return;}
+ const b=e.target.closest('.btn');if(b){fetch('/button?cmd='+encodeURIComponent(b.dataset.cmd),{method:'POST'});return;}
+ const m=e.target.closest('.m');if(m)fetch('/target?id='+m.dataset.id,{method:'POST'});});
 async function tick(){try{const r=await fetch('/data',{cache:'no-store'});render(await r.json());}
  catch(e){document.getElementById('app').innerHTML='<div class=""off"">Infusion is not running</div>';}
  setTimeout(tick,400);}

@@ -44,6 +44,7 @@ dotnet Infusion.Mac/bin/Release/net8.0/Infusion.Mac.dll --root ~/Infusion --clie
 | `--server <host,port>` | override the server from the profile |
 | `--no-client` | start only the proxy, connect the client manually to `127.0.0.1:<port>` |
 | `--check <script.csx>` | only compile a script and print errors (useful for editors / CI) |
+| `--keep-open` | keep Infusion running after the client exits (by default it exits together with the client) |
 
 ## Profiles
 
@@ -62,9 +63,13 @@ ClassicUO is started with `-ip 127.0.0.1 -port <proxy port> -username ... -passw
 - **Statuses window** (party, pets) - instead of WPF windows:
   - `,status-gump` - a gump inside the game (shown automatically after login). Responses to this gump never reach the server.
   - `,status-window` - a small window in Chrome app mode / the default browser (`http://127.0.0.1:47318/`).
-  - Both show HP/mana/stamina, stats and party members; click on a member targets it.
-  - Optional lines from scripts and script heartbeats, see `ScriptStatus.cs` - when a script registered a heartbeat
-    and stops, the gump turns red ("... is not running!").
+  - Both show HP/mana/stamina, stats and party members; click on a member targets it,
+    "add" runs `,party-add`, X removes the member.
+  - Gold in the backpack is shown above 20 000 (`ScriptStatus.GoldThreshold`).
+  - Optional data from scripts, see `ScriptStatus.cs`: status lines with countdowns, script heartbeats (when a script
+    registered a heartbeat and stops, the gump turns red: "... is not running!"), experience bar (`_exp`),
+    bonuses of worn equipment (`equip:*`), a short text next to the player's name (`_header`) and buttons
+    that run Infusion commands (`button:<command>`).
 - **Title**: `Title.Text` from scripts is shown in the title of the terminal window (the ClassicUO window cannot be renamed).
 - **Client window control** (focus, keys) uses AppleScript / System Events - the terminal needs the Accessibility permission.
   Mouse clicks into the client are not implemented.

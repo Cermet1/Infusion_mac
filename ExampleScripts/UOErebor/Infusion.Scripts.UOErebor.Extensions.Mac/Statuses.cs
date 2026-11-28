@@ -50,6 +50,30 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
 
         public void Clear() { lock (sync) StatusBars.Clear(); }
 
+        // buttons in the status windows: "add" runs the script command ,party-add (it asks for a target),
+        // "X" removes the member from all groups
+        internal static void AddMember()
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { UO.CommandHandler.Invoke("party-add"); }
+                catch (Exception ex) { try { UO.Log("Add to party: " + ex.Message); } catch { } }
+            });
+        }
+
+        internal static void RemoveMember(ObjectId id)
+        {
+            string name = null;
+            foreach (var s in AllInstances())
+            {
+                var bar = s.Snapshot().FirstOrDefault(x => x.Id == (uint)id);
+                if (bar == null) continue;
+                name = name ?? bar.Name;
+                s.Remove(id);
+            }
+            try { UO.ClientPrint($"Party: {name ?? "?"} removed"); } catch { }
+        }
+
         // for StatusGump / StatusWindow: snapshot of all groups and their bars
         internal static Statuses[] AllInstances()
         {

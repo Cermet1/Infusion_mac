@@ -19,6 +19,10 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
         private const uint GumpType = 0x7E5B0A11;   // custom, doesn't collide with server gumps
         private const uint GumpSerial = 0x7E5B0A12;
         private const int Width = 260;
+        private const int ButtonCommand = 900;   // 900 + i = i-th script button (ScriptStatus.Buttons)
+        private const int ButtonAdd = 999;       // "add" next to the party title
+        private const int ButtonRemove = 1000;   // X next to a member = 1000 + member button
+        private static string[] buttonCommands = new string[0];
 
         private static readonly object sync = new object();
         private static bool registered;
@@ -136,6 +140,24 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
                 return;
             }
 
+            if (button >= ButtonCommand && button < ButtonCommand + 50)
+            {
+                var commands = buttonCommands;
+                int i = button - ButtonCommand;
+                if (i < commands.Length) ScriptStatus.RunCommand(commands[i]);
+                return;
+            }
+            if (button == ButtonAdd)
+            {
+                Statuses.AddMember();
+                return;
+            }
+            if (button > ButtonRemove && buttonTargets.TryGetValue(button, out var removeId))
+            {
+                Statuses.RemoveMember((ObjectId)removeId);
+                return;
+            }
+
             if (buttonTargets.TryGetValue(button, out var id))
             {
                 var owner = Statuses.AllInstances().FirstOrDefault(s => s.Contains((ObjectId)id));
@@ -212,6 +234,12 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
                     body.Append($"{{ gumppictiled {x} {yy} {fill} 11 {(poisoned ? 2056 : 2054)} }}"); // 0x0808 / 0x0806
             }
 
+            void AddButton(int yy)
+            {
+                body.Append($"{{ button {Width - 104} {yy - 3} 4005 4007 1 0 {ButtonAdd} }}"); // arrow = add a member
+                body.Append($"{{ text {Width - 70} {yy} {Green} {T("add")} }}");
+            }
+
             foreach (var w in warnings) { Text(10, y, Red, Shorten("! " + w, 30)); y += 18; }
             if (failure) { Text(10, y, Orange, "try ,reload and check the log"); y += 24; }
 
@@ -221,7 +249,10 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
                 if (m != null)
                 {
                     string state = m.IsDead ? " (dead)" : m.IsHidden ? " (hidden)" : "";
-                    Text(10, y, m.IsPoisoned ? Poison : White, (m.Name ?? "") + state); y += 20;
+                    Text(10, y, m.IsPoisoned ? Poison : White, (m.Name ?? "") + state);
+                    var header = ScriptStatus.Value("_header");   // short text from scripts next to the name
+                    if (!string.IsNullOrEmpty(header)) Text(Width - 96, y, Yellow, Shorten(header, 12));
+                    y += 20;
                     // label | bar | value on fixed positions; 109 = natural width of the bar image (wider repeats it)
                     const int barX = 40, barW = 109, numX = 160;
                     Text(10, y, Red, "HP"); Bar(barX, y + 4, barW, m.CurrentHealth, m.MaxHealth, m.IsPoisoned);
@@ -229,20 +260,66 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
                     Text(10, y, Blue, "MA"); Bar(barX, y + 4, barW, m.CurrentMana, m.MaxMana, false);
                     Text(numX, y, White, $"{m.CurrentMana}/{m.MaxMana}"); y += 18;
                     Text(10, y, Yellow, "ST"); Bar(barX, y + 4, barW, m.CurrentStamina, m.MaxStamina, false);
-                    Text(numX, y, White, $"{m.CurrentStamina}/{m.MaxStamina}"); y += 24;
+                    Text(numX, y, White, $"{m.CurrentStamina}/{m.MaxStamina}"); y += 18;
+                    if (ScriptStatus.Experience(out var xp, out var xpNext, out _))
+                    {
+                        Text(10, y, Poison, "XP"); Bar(barX, y + 4, barW, xp, xpNext, false);
+                        int left = xpNext - xp;
+                        // the exact number only when less than 10 000 is left, otherwise percent
+                        Text(numX, y, White, left < 10000 ? left.ToString("N0") : $"{xp * 100L / xpNext} %");
+                        y += 18;
+                    }
+                    y += 6;
 
                     Text(10, y, Grey, "Str"); Text(42, y, White, m.Strength.ToString());
                     Text(92, y, Grey, "Dex"); Text(124, y, White, m.Dexterity.ToString());
                     Text(174, y, Grey, "Int"); Text(204, y, White, m.Intelligence.ToString()); y += 18;
                     int maxWeight = m.Strength * 4;
                     Text(10, y, Grey, "AR"); Text(42, y, White, m.Armor.ToString());
-                    Text(92, y, Grey, "Weight"); Text(140, y, m.Weight >= maxWeight * 0.9 ? Orange : White, $"{m.Weight} / {maxWeight}"); y += 26;
+                    Text(92, y, Grey, "Weight"); Text(140, y, m.Weight >= maxWeight * 0.9 ? Orange : White, $"{m.Weight} / {maxWeight}"); y += 18;
+                    long gold = ScriptStatus.GoldInBackpack();
+                    if (gold > ScriptStatus.GoldThreshold)
+                    {
+                        Text(10, y, Grey, "Gold"); Text(60, y, Yellow, gold.ToString("N0")); y += 18;
+                    }
+                    y += 8;
                 }
             }
             catch { }
 
             try
             {
+                // EQUIPMENT (bonuses of worn items from scripts) - two columns
+                var equipment = ScriptStatus.Equipment();
+                if (equipment.Length > 0)
+                {
+                    Text(10, y, Grey, "EQUIPMENT"); y += 20;
+                    for (int i = 0; i < equipment.Length; i++)
+                    {
+                        int x = i % 2 == 0 ? 10 : 134;
+                        Text(x, y, White, Shorten(equipment[i].Key, 11));
+                        Text(x + 80, y, Green, equipment[i].Value);
+                        if (i % 2 == 1 || i == equipment.Length - 1) y += 18;
+                    }
+                    y += 8;
+                }
+
+                // buttons from scripts (ScriptStatus "button:<command>" = label)
+                var buttons = ScriptStatus.Buttons();
+                buttonCommands = buttons.Select(b => b.Key).ToArray();
+                if (buttons.Length > 0)
+                {
+                    int bx = 10;
+                    for (int i = 0; i < buttons.Length && i < 50; i++)
+                    {
+                        if (bx > Width - 80) { bx = 10; y += 22; }
+                        body.Append($"{{ button {bx} {y - 1} 4005 4007 1 0 {ButtonCommand + i} }}");
+                        Text(bx + 34, y, Yellow, Shorten(buttons[i].Value, 8));
+                        bx += 34 + 8 * 8;
+                    }
+                    y += 26;
+                }
+
                 // lines from scripts (see ScriptStatus) - text on the left, remaining time on the right
                 var lines = ScriptStatus.Current();
                 if (lines.Length > 0)
@@ -267,7 +344,9 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
                 var bars = g.Snapshot();
                 if (bars.Length == 0) continue;
                 any = true;
-                Text(10, y, Grey, (g.Title ?? "Party").ToUpperInvariant()); y += 20;
+                Text(10, y, Grey, (g.Title ?? "Party").ToUpperInvariant());
+                AddButton(y);
+                y += 24;
                 foreach (var b in bars)
                 {
                     Mobile mob = null;
@@ -281,6 +360,8 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
 
                     targets[button] = (uint)b.Id;
                     body.Append($"{{ button 8 {y + 1} 5601 5605 1 0 {button} }}"); // small arrow = target
+                    body.Append($"{{ button {Width - 40} {y + 6} 4017 4019 1 0 {ButtonRemove + button} }}"); // X = remove
+                    targets[ButtonRemove + button] = (uint)b.Id;
                     int hue = dead || away ? Grey : poisoned ? Poison : White;
                     string tag = dead ? " (dead)" : away ? " (away)" : "";
                     Text(26, y, hue, Shorten(name, 18) + tag);
@@ -294,7 +375,9 @@ namespace Infusion.Scripts.UOErebor.Extensions.StatusBars
             }
             if (!any)
             {
-                Text(10, y, Grey, "Party is empty (,party-add)"); y += 20;
+                Text(10, y, Grey, "PARTY - empty");
+                AddButton(y);
+                y += 24;
             }
 
             int height = y + 6;

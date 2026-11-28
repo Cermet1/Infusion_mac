@@ -37,6 +37,7 @@ namespace Infusion.Mac
             public string ClientPath;     // ClassicUO for macOS (ClassicUO.bin.osx) or any other client executable
             public string UOPath;         // folder with Ultima Online data files (*.mul)
             public bool NoClient;
+            public bool KeepOpen;         // don't exit when the client exits
             public string Check;          // only compile a script and print errors
             public string Root;
             public string Server;
@@ -64,6 +65,8 @@ namespace Infusion.Mac
             return Run(o);
         }
 
+        private static bool keepOpen;
+
         private static Options ParseArgs(string[] args)
         {
             var o = new Options();
@@ -79,6 +82,7 @@ namespace Infusion.Mac
                     case "--server": o.Server = Next(); break;
                     case "--no-client": o.NoClient = true; break;
                     case "--check": o.Check = Next(); break;
+                    case "--keep-open": o.KeepOpen = true; break;
                     case "-h":
                     case "--help":
                         System.Console.WriteLine("Infusion for macOS\n" +
@@ -88,7 +92,8 @@ namespace Infusion.Mac
                             "  --root <path>          Infusion root folder (scripts, profiles, logs)\n" +
                             "  --server <host,port>   override the server from the profile\n" +
                             "  --no-client            don't start the client, only the proxy\n" +
-                            "  --check <script.csx>   only compile the script and print errors");
+                            "  --check <script.csx>   only compile the script and print errors\n" +
+                            "  --keep-open            keep Infusion running after the client exits");
                         return null;
                     default:
                         System.Console.WriteLine($"Unknown parameter {args[i]}, use --help");
@@ -115,6 +120,7 @@ namespace Infusion.Mac
 
         private static int Run(Options o)
         {
+            keepOpen = o.KeepOpen;
             proxy = new InfusionProxy();
             fileConsole = new FileConsole(proxy.LogConfig, new CircuitBreaker(HandleFileLoggingException));
             console = new MacConsole(fileConsole);
@@ -271,7 +277,17 @@ namespace Infusion.Mac
             clientProcess.EnableRaisingEvents = true;
             clientProcess.Exited += (s, e) =>
             {
-                console.Important("The client has exited. Use ,exit (or Ctrl+C) to close Infusion.");
+                if (keepOpen)
+                {
+                    console.Important("The client has exited. Use ,exit (or Ctrl+C) to close Infusion.");
+                    return;
+                }
+                // without --keep-open Infusion exits together with the client (scripts would otherwise keep
+                // writing to the closed connection and fill the log with errors)
+                console.Important("The client has exited, closing Infusion.");
+                System.Threading.Thread.Sleep(2000);
+                Shutdown();
+                Environment.Exit(0);
             };
 
             proxy.LegacyApi.ClientWindow = new MacClientWindow(clientProcess);
